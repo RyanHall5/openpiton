@@ -106,11 +106,17 @@ cmd_check() {
     say "Disk space for $LINUX_BUILD"
     local d="$LINUX_BUILD"; while [ ! -d "$d" ]; do d=$(dirname "$d"); done
     local avail_gb=$(( $(df -Pk "$d" | awk 'NR==2{print $4}') / 1024 / 1024 ))
-    if [ "$avail_gb" -lt 20 ]; then
+    local fstype; fstype=$(stat -f -c %T "$d" 2>/dev/null || echo unknown)
+    if [ "$avail_gb" -gt 100000 ]; then
+        # Network storage often reports the whole server's size, not what you may use.
+        echo "   network storage ($fstype): reports ${avail_gb} GB, which is the server, not your share."
+        echo "   Your limit is your quota: check 'quota -s' (need ~20 GB)."
+        warn=1
+    elif [ "$avail_gb" -lt 20 ]; then
         echo "   only ${avail_gb} GB free on $(df -P "$d" | awk 'NR==2{print $6}'); need ~20 GB"
         echo "   (set LINUX_BUILD to a roomier place)"; bad=1
     else
-        echo "   ${avail_gb} GB free (need ~20 GB)"
+        echo "   ${avail_gb} GB free on $fstype (need ~20 GB)"
     fi
     if command -v quota >/dev/null 2>&1 && quota -s 2>/dev/null | grep -q '\*'; then
         echo "   WARNING: 'quota -s' shows you at or over a quota"; warn=1
