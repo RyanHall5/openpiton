@@ -19,6 +19,7 @@ rit/
 ├── bin/nocrun                 start runs in their own folders, analyze, compare, checkpoint/restore
 ├── noctrace/                  Python package nocrun uses to analyze traces
 ├── benchmarks/                bare-metal benchmark ports for the 2x1 model: README, generator, QEMU check
+├── linux/linux_image.sh       build/import/compare Linux boot images (fw_payload.bin)
 └── test/                      self-test (Icarus, no VCS) + docs coverage check
 
 piton/verif/env/manycore/noc_trace_mon.v.pyv   per-flit trace monitor (+noc_trace)
@@ -42,6 +43,7 @@ piton/verif/diag/assembly/include/riscv/ariane/rit/   their headers (bench.h, ma
 | run PARSEC blackscholes / the AIBench Micro kernels on the 2x1 model | [`benchmarks/README.md`](benchmarks/README.md) |
 | start runs without overwriting results, keep them organized, checkpoints | [`docs/runs.md`](docs/runs.md) |
 | plan and findings for booting Linux in the simulation | [`docs/linux_sim.md`](docs/linux_sim.md) |
+| build the Linux image, or compare it with someone else's | [`docs/linux_sim.md`](docs/linux_sim.md#building-the-linux-image) |
 
 ## New to this repo
 

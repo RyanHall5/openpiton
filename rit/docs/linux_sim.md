@@ -2,7 +2,7 @@
 
 Goal: boot the same Linux the Genesys2 board runs, inside the 2x1 VCS simulation, save the booted state to a checkpoint, then start benchmarks from that checkpoint as often as needed, with the NoC trace covering only the benchmark.
 
-Status (2026-11-18): run tooling, testbench fixes and **working checkpoints (VCS V-2023.12, EL9 build)** are in. The boot itself is waiting on the board's Linux image and on a UART model that works with Linux.
+Status (2026-12-01): run tooling, testbench fixes and **working checkpoints (VCS V-2023.12, EL9 build)** are in. **Image: we build our own** (Jonathan Balkind's ariane-sdk, the Princeton OpenPiton Linux; see [Building the Linux image](#building-the-linux-image)) and swap in the board team's if theirs turns out different. Next: the UART model and loading the image.
 
 ## What the simulation already provides
 
@@ -21,20 +21,74 @@ OpenSBI and BBL both expect this. So a boot payload (OpenSBI `fw_payload` or BBL
 
 ## What has to be built or changed
 
-1. **Root file system inside the payload (initramfs).** There's no SD card in the simulation: the SD controller exists, but nothing models the card, and `ARIANE_SIM_LINUX_BOOT` would select a ROM that loads from it. The kernel has to carry its root file system (buildroot's `rootfs.cpio` built into the kernel). Ask whether the board image already works this way; ariane-sdk/cva6-sdk builds usually do.
+1. **Root file system inside the payload (initramfs).** There's no SD card in the simulation: the SD controller exists, but nothing models the card, and `ARIANE_SIM_LINUX_BOOT` would select a ROM that loads from it. The kernel has to carry its root file system (buildroot's `rootfs.cpio` built into the kernel). **The ariane-sdk image does** (`BR2_TARGET_ROOTFS_INITRAMFS=y`). Its kernel still has the OpenPiton SD driver (`root=/dev/piton_sd1` is on its command line but unused when an initramfs is present); watch whether probing the card-less SD controller stalls the boot.
 
 2. **A real UART model.** The simulation's UART (`piton/verif/env/manycore/fake_uart.v`) was made for bare-metal printing:
    - it only handles writes (each byte goes to `fake_uart.log`)
    - **every read returns `0xEF`**: the line status register then says "data received" forever
    - **its interrupt line is tied to 0** (`chipset_impl.v.pyv`), while the device tree tells Linux the UART has an interrupt
 
-   Kernel messages (polled) will probably print. User programs' output goes through the interrupt-driven TTY driver and would likely stall. There's also no way to send input. Plan: a small 16550-compatible model with proper status registers and interrupt, still writing `fake_uart.log`, that also reads **input from a file `uart_in.txt` in the run folder**, appended to at any time. That's how commands get "typed" into a running or restored simulation.
+   With the ariane-sdk image this matters less than first thought: its kernel uses `console=hvc0`, so console input and output go through OpenSBI, which polls the UART (no interrupt). But OpenSBI reads the "data received" bit, so with today's model the shell would receive an endless stream of `0xEF`. Plan: a small 16550-compatible model with proper status registers (and the interrupt, in case the kernel's own 8250 driver uses it), still writing `fake_uart.log`, that also reads **input from a file `uart_in.txt` in the run folder**, appended to at any time. That's how commands get "typed" into a running or restored simulation.
 
 3. **A checkpoint at the end of boot.** `rit_ckpt` (in now) saves at a fixed cycle, but nobody knows the boot length in advance. Plan: let the UART model save a checkpoint when Linux prints a chosen string, e.g. the init script prints `RIT_READY` once booted and waits for input. Restore, append a command to `uart_in.txt`, and the benchmark runs.
 
 4. **A trace trigger that works under Linux.** The ROI markers watch for an instruction address, but Linux programs run at virtual addresses, so that doesn't carry over. Plan: the benchmark writes a magic value to an otherwise unused UART register (the scratch register, through `/dev/mem`) at ROI begin/end. The UART model, or the trace monitor, opens and closes the window on it. That write is also a NoC packet to the UART, so the board's ILA could trigger on the same thing.
 
 5. **Long-run hygiene (done).** `MINIMAL_MONITORING`, instruction traces to `/dev/null`, the `pc_cmp` timeout fix, `setsid` runs (`nocrun`). For Linux use `--rtl-timeout 2000000000`: idle cores sit in `wfi` and finish no instructions for long stretches.
+
+## Building the Linux image
+
+**Decision (2026-12-01):** build the image ourselves rather than wait for the board team's. If theirs turns out different, import it, compare, and redo the Linux runs with it (see "Swapping in another image" below).
+
+**What it is.** Jonathan Balkind's (Princeton, OpenPiton+Ariane lead) `github.com/Jbalkind/ariane-sdk`, branch `openpiton-opensbi`, the build he recommends for OpenPiton over cva6-sdk:
+
+| Part | Version |
+|---|---|
+| Build system | Buildroot 2024.05.2 (builds its own compiler: GCC 13.3, glibc) |
+| Kernel | Linux 6.2, `github.com/openpiton/linux` branch `cva6platform-6.2` (OpenPiton SD driver), commit `8b59027` |
+| Programs | BusyBox shell and tools, plus a few packages (OpenSSH, iperf3, tcpdump, NFS utilities, dhrystone, ramspeed) |
+| Root file system | built into the kernel (initramfs) |
+| Firmware | OpenSBI 1.2, `PLATFORM=fpga/openpiton`; output `fw_payload.bin`, starts at `0x80000000` |
+| Console | `console=hvc0` (through OpenSBI); `/bin/sh` starts on it with no login |
+
+Everything is pinned to commits in `rit/linux/linux_image.sh`. The one change to the SDK: the kernel source is fetched by commit instead of "current tip of the branch" (same source today; that branch hasn't moved since 2023-11-04).
+
+**Build it (lab machine).** About 20 GB of disk and 1–2 hours the first time:
+```bash
+cd ~/openpiton && git pull
+rit/linux/linux_image.sh check        # tools, Perl modules, disk, network; fix anything MISSING
+rit/linux/linux_image.sh build --bg   # runs in the background, prints the log path
+tail -f ~/linux_build/logs/build_ariane-sdk-6.2_rit_<date>.log
+rit/linux/linux_image.sh list         # once done
+```
+- If `check` reports missing programs or Perl modules, they need installing by someone with admin rights (RHEL package names are printed), or build on a personal Linux machine/WSL with the same commands and copy the result over.
+- **Reboots:** run the same `build` command again (same name); Buildroot continues where it stopped. Start it in the morning to stay clear of the 01:00 reboots.
+- The build runs with a clean environment, so `openpiton_env.sh` being loaded doesn't matter.
+- Downloaded sources stay in `~/linux_build/dl/`, so a rebuild works even if a download site disappears.
+
+**What gets stored** (`~/linux_images/<name>/`):
+
+| File | What |
+|---|---|
+| `fw_payload.bin` | the image (OpenSBI + kernel + root file system) |
+| `fw_payload.elf` | the same bytes as an ELF at `0x80000000`, for `sims -precompiled` (loader not tested yet) |
+| `Image` | the kernel alone |
+| `build_info.txt` | when, where, from which commits |
+| `configs/` | Buildroot, kernel and BusyBox configurations; `sdk_changes.diff` |
+| `info/` | `summary.txt` (sizes, SHA-256 of each part, versions), `kernel.config`, `initramfs.txt` (every file with its checksum), read back out of `fw_payload.bin` itself |
+| `sha256sums.txt`, `build.log.gz` | checksums, full build log |
+
+**Swapping in another image.** When the board team sends theirs:
+```bash
+rit/linux/linux_image.sh import ~/Downloads/fw_payload.bin board_<date>
+rit/linux/linux_image.sh compare ariane-sdk-6.2_rit_<date> board_<date>
+```
+`compare` checks part by part (OpenSBI, kernel version and compiler, kernel config, every file in the root file system) and ends with one of:
+- **Identical files**: nothing to do.
+- **Same software, built separately**: only build stamps, file dates or compression differ. Still different bytes, so memory addresses and boot traffic can differ slightly. Either side switches so sim and board use one file.
+- **Different software**: the diff shows what. Redo the Linux boot and runs with their image (new boot checkpoint, new run folders); bare-metal results are unaffected.
+
+Since the bytes matter, the board can also simply boot our `fw_payload.bin`: then both sides run the same file without rebuilding anything.
 
 ## Cost
 
@@ -56,19 +110,22 @@ OpenSBI and BBL both expect this. So a boot payload (OpenSBI `fw_payload` or BBL
 
 ## Needed from the board team (Parsa, Denis)
 
-- The boot payload: OpenSBI or BBL, with the kernel and root file system. As an ELF if possible, and how it was built (repo, branch, config), so it can be rebuilt with changes (init script, benchmarks).
-- Whether the root file system is an initramfs inside the kernel, or on the SD card's second partition.
-- The benchmark binaries, and how they start them (command lines, input sizes, thread counts).
-- Which kernel console/UART settings they use (`bootargs`, earlycon).
+- Their `fw_payload.bin` (or whatever they boot), and the repo/branch/commit it was built from: to `import` and `compare` with ours. Or whether they'd boot ours.
+- Which OpenPiton/Ariane commit their bitstream was built from.
+- How long their image takes to boot to a shell on the board (multiply by ~15,000 for the simulation).
+- How they put benchmark programs on the board and start them (command lines, input sizes, thread counts).
+- Their ILA setup: signals, trigger, export format.
 
 ## Order of work
 
-1. Checkpoint test on a bare-metal program (`nocrun start ... --save-at`, `nocrun restore`, compare traces): proves VCS checkpoints keep the memory model's contents.
-2. UART model with interrupt + input file; test with a bare-metal program that reads input.
-3. Load the board's payload, boot, watch `fake_uart.log`. Measure cycles to the shell.
-4. Init script: print `RIT_READY`, wait for a command; UART-triggered checkpoint.
-5. ROI trigger via the UART scratch register; benchmark runs from the checkpoint.
-6. (In parallel, optional) Verilator build of the 2x1 and a speed comparison.
+1. ~~Checkpoint test on a bare-metal program~~ (done 2026-11-18).
+2. Build the image (`rit/linux/linux_image.sh build`).
+3. UART model with status registers + input file; test with a bare-metal program that reads input.
+4. Periodic checkpoints (see "Surviving reboots").
+5. Load the image, boot, watch `fake_uart.log`. Measure cycles to the shell.
+6. Checkpoint when the shell prompt appears.
+7. ROI trigger via the UART scratch register; benchmark runs from the checkpoint.
+8. (In parallel, optional) Verilator build of the 2x1 and a speed comparison.
 
 ## Surviving reboots
 
