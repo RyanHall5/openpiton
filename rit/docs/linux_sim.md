@@ -58,11 +58,11 @@ Everything is pinned to commits in `rit/linux/linux_image.sh`. The one change to
 cd ~/openpiton && git pull
 rit/linux/linux_image.sh check        # tools, Perl modules, disk, network; fix anything MISSING
 rit/linux/linux_image.sh build --bg   # runs in the background, prints the log path
-tail -f ~/linux_build/logs/build_ariane-sdk-6.2_rit_<date>.log
+rit/linux/linux_image.sh status       # running / finished / stopped, and the current step
 rit/linux/linux_image.sh list         # once done
 ```
 - If `check` reports missing programs or Perl modules, they need installing by someone with admin rights (RHEL package names are printed), or build on a personal Linux machine/WSL with the same commands and copy the result over.
-- **Reboots:** run the same `build` command again (same name); Buildroot continues where it stopped. Start it in the morning to stay clear of the 01:00 reboots.
+- **Stopped (reboot, error fixed):** `rit/linux/linux_image.sh build --bg` again. With no name it resumes the unfinished build, and Buildroot continues where it stopped. Start it in the morning to stay clear of the 01:00 reboots.
 - The build runs with a clean environment, so `openpiton_env.sh` being loaded doesn't matter.
 - Downloaded sources stay in `~/linux_build/dl/`, so a rebuild works even if a download site disappears.
 

@@ -7,6 +7,7 @@
 #                                        then store it as $LINUX_IMAGES/NAME
 #                                        (--bg: keep running after logout; log path printed)
 #   linux_image.sh import FILE NAME      store someone else's fw_payload.bin as $LINUX_IMAGES/NAME
+#   linux_image.sh status                is the build running, finished or stopped? current step
 #   linux_image.sh list                  stored images
 #   linux_image.sh info NAME             what's in a stored image
 #   linux_image.sh compare NAME1 NAME2   what differs between two stored images
@@ -59,7 +60,7 @@ clean_env() {
     local path="/usr/local/bin:/usr/bin:/bin"
     [ -x "$HOSTBIN/wget" ] && path="$HOSTBIN:$path"
     local -a e=(HOME="$HOME" USER="${USER:-$(id -un)}" LOGNAME="${USER:-$(id -un)}"
-                TERM="${TERM:-dumb}" LANG=C LC_ALL=C PATH="$path"
+                TERM=dumb LANG=C LC_ALL=C PATH="$path"
                 BR2_DL_DIR="$LINUX_BUILD/dl" BR_CACHE_DIR="$LINUX_BUILD/ccache")
     local v
     for v in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
@@ -200,6 +201,11 @@ cmd_build() {
             *) name=$a ;;
         esac
     done
+    # No name: resume an unfinished build if there is one, else a new name with today's date.
+    if [ -z "$name" ]; then
+        name=$(unfinished_build)
+        [ -n "$name" ] && echo "Resuming unfinished build: $name"
+    fi
     [ -n "$name" ] || name="ariane-sdk-6.2_rit_$(date +%Y%m%d)"
     [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "image names: letters, digits, . _ - only"
     [ -e "$LINUX_IMAGES/$name" ] && die "$LINUX_IMAGES/$name already exists (pick another name)"
@@ -218,6 +224,7 @@ cmd_build() {
         exec > >(tee -a "$log") 2>&1
     fi
     echo "---- $(date '+%Y-%m-%d %H:%M:%S') build $name"
+    echo "$name" > "$LINUX_BUILD/unfinished"
 
     cmd_check || die "machine not ready (see above)"
     make_wget_standin
@@ -237,6 +244,7 @@ cmd_build() {
     cp opensbi/build/platform/fpga/openpiton/firmware/fw_payload.bin fw_payload.bin
 
     store "$name" "$SDK/fw_payload.bin" built
+    rm -f "$LINUX_BUILD/unfinished"
     local mins=$(( (SECONDS - t0) / 60 ))
     echo "Build took ${mins} min."
 }
@@ -301,6 +309,45 @@ image_dir() {
     echo "$d"
 }
 
+# Name of a build that started but wasn't stored (newest first), or nothing.
+unfinished_build() {
+    if [ -f "$LINUX_BUILD/unfinished" ]; then cat "$LINUX_BUILD/unfinished"; return; fi
+    local log n
+    for log in $(ls -t "$LINUX_BUILD"/logs/build_*.log 2>/dev/null); do
+        n=$(basename "$log" .log); n=${n#build_}
+        [ -f "$LINUX_IMAGES/$n/fw_payload.bin" ] || { echo "$n"; return; }
+    done
+}
+
+cmd_status() {
+    local name log
+    name=$(unfinished_build)
+    if [ -z "$name" ]; then
+        log=$(ls -t "$LINUX_BUILD"/logs/build_*.log 2>/dev/null | head -1 || true)
+        [ -n "$log" ] || { echo "No builds yet."; return 0; }
+        name=$(basename "$log" .log); name=${name#build_}
+    fi
+    log="$LINUX_BUILD/logs/build_${name}.log"
+    local pids
+    pids=$(pgrep -f "linux_image.sh build" | grep -vx "$$" | tr '\n' ' ' || true)
+    echo "Build:   $name"
+    echo "Log:     $log"
+    if [ -n "$pids" ]; then
+        echo "State:   RUNNING (pid $pids)"
+    elif [ -f "$LINUX_IMAGES/$name/fw_payload.bin" ]; then
+        echo "State:   FINISHED, stored in $LINUX_IMAGES/$name"
+    else
+        echo "State:   STOPPED before finishing (error, reboot, or killed)"
+        echo "         look at the log's end; to continue: rit/linux/linux_image.sh build --bg"
+    fi
+    if [ -f "$log" ]; then
+        echo "Started: $(sed -n 's/^---- \([0-9-]* [0-9:]*\) build .*/\1/p' "$log" | tail -1)"
+        echo "Packages done: $(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep '^>>> .* Installing to' | awk '{print $2}' | sort -u | wc -l)"
+        echo "Current/last step:"
+        sed 's/\x1b\[[0-9;]*m//g' "$log" | grep '^>>> ' | tail -3 | sed 's/^/    /'
+    fi
+}
+
 cmd_list() {
     [ -d "$LINUX_IMAGES" ] || { echo "(no images yet in $LINUX_IMAGES)"; return 0; }
     local d n=0
@@ -331,7 +378,8 @@ case "${1:-}" in
     build)   shift; cmd_build "$@" ;;
     import)  shift; cmd_import "$@" ;;
     list)    shift; cmd_list "$@" ;;
+    status)  shift; cmd_status "$@" ;;
     info)    shift; cmd_info "$@" ;;
     compare) shift; cmd_compare "$@" ;;
-    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
