@@ -32,9 +32,10 @@ def newc(files, mtime):
         ino += 1
     return b
 
-def image(path, banner, config, files, mtime, sbi=b"OpenSBI v1.2"):
-    fw = (b"\x13\x00\x00\x00" * 16 + sbi + b"\0").ljust(0x1000, b"\0")
-    body = banner + b"\n\0" + b"\x00" * 100
+def image(path, banner, config, files, mtime, sbi=b"OpenSBI %s\n\0v1.2"):
+    fw = (b"\x13\x00\x00\x00" * 16 + b"\0" + sbi + b"\0").ljust(0x1000, b"\0")
+    placeholder = banner[:banner.index(b") #") + 2] + b"# SMP\n\0"
+    body = placeholder + b"\x00" * 40 + banner + b"\n\0" + b"\x00" * 100
     body += b"IKCFG_ST" + gzip.compress(config, mtime=0) + b"IKCFG_ED" + b"\x00" * 64
     body += gzip.compress(newc(files, mtime), mtime=0) + b"\x00" * 64
     size = 64 + len(body)
@@ -53,13 +54,14 @@ image(out + "/a.bin", b1, cfg, files, 1764600000)
 image(out + "/b.bin", b2, cfg, files, 1709900000)                       # rebuilt elsewhere
 files2 = list(files); files2[3] = ("etc/inittab", 0o100644, b"::askfirst:-/bin/sh\n")
 image(out + "/c.bin", b1, cfg.replace(b"NR_CPUS=32", b"NR_CPUS=8"), files2 + [("rit", 0o40755, b"")], 1764600000)
-image(out + "/d.bin", b1.replace(b"13.3.0", b"12.4.0"), cfg, files, 1764600000, b"OpenSBI v1.3")
+image(out + "/d.bin", b1.replace(b"13.3.0", b"12.4.0"), cfg, files, 1764600000, b"OpenSBI v1.3")    # numeric form
 EOF
 
 o=$("$TOOL" import "$T/a.bin" ours 2>&1);    check "import stores the image" '[ -f "$LINUX_IMAGES/ours/fw_payload.bin" ]'
 check "summary finds the OpenSBI version"    'grep -q "^opensbi_version: OpenSBI v1.2$" "$LINUX_IMAGES/ours/info/summary.txt"'
 check "summary finds the kernel at 0x1000"   'grep -q "^kernel_offset: 0x1000$" "$LINUX_IMAGES/ours/info/summary.txt"'
 check "summary has the version line"         'grep -q "^linux_banner: Linux version 6.2.0 (ryan@lab1)" "$LINUX_IMAGES/ours/info/summary.txt"'
+check "complete version line, not placeholder" 'grep -q "^linux_banner: .*#1 SMP Tue Dec  1" "$LINUX_IMAGES/ours/info/summary.txt"'
 check "kernel config extracted"              'grep -q "^CONFIG_NR_CPUS=32$" "$LINUX_IMAGES/ours/info/kernel.config"'
 check "root file system listed (5 entries)"  'grep -q "^initramfs: cpio.gz, 5 entries" "$LINUX_IMAGES/ours/info/summary.txt"'
 check "symlink target listed"                'grep -q "bin/sh -> busybox$" "$LINUX_IMAGES/ours/info/initramfs.txt"'

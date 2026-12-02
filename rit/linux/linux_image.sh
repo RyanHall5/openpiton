@@ -305,7 +305,7 @@ cmd_import() {
 image_dir() {
     local d="$LINUX_IMAGES/$1"
     [ -f "$d/fw_payload.bin" ] || die "no stored image '$1' (see: linux_image.sh list)"
-    [ -f "$d/info/summary.txt" ] || python3 "$INFO" describe "$d/fw_payload.bin" "$d/info" > /dev/null
+    python3 "$INFO" describe "$d/fw_payload.bin" "$d/info" > /dev/null   # re-read each time (~1 s)
     echo "$d"
 }
 

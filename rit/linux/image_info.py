@@ -49,6 +49,30 @@ def find_kernel(data):
     return i - 0x30
 
 
+def opensbi_version(sbi):
+    """OpenSBI prints "OpenSBI v%d.%d" from numbers, or "OpenSBI %s" with a git version
+    string ("v1.2", "v1.2-5-gabc1234-dirty") when built from a git checkout."""
+    m = re.search(rb"OpenSBI v[0-9][0-9A-Za-z.\-]*", sbi)
+    if m:
+        return m.group(0).decode()
+    for m in re.finditer(rb"\x00(v[0-9]+\.[0-9]+(?:-[0-9]+-g[0-9a-f]{7,})?(?:-dirty)?)\x00", sbi):
+        return "OpenSBI " + m.group(1).decode()
+    return "unknown"
+
+
+def linux_banner(kernel):
+    """The kernel's version line. Linux 6.x also contains placeholder copies
+    (e.g. ending "# SMP"); prefer a complete one ("#<build number> ... <date>")."""
+    found = [m.group(0).decode("utf-8", "replace").strip()
+             for m in re.finditer(rb"Linux version [^\x00\n%]+", kernel)]
+    if not found:
+        return "not found"
+    for b in found:
+        if BANNER.match(b):
+            return b
+    return max(found, key=len)
+
+
 def ikconfig(kernel):
     s = kernel.find(b"IKCFG_ST")
     if s < 0:
@@ -152,14 +176,12 @@ def describe(path, outdir):
         if k > 0:
             sbi = data[:k]
             s["opensbi_sha256"] = sha(sbi)
-            m = re.search(rb"OpenSBI v[0-9][0-9A-Za-z.\-]*", sbi)
-            s["opensbi_version"] = m.group(0).decode() if m else "unknown"
+            s["opensbi_version"] = opensbi_version(sbi)
         rest = data[k + len(kernel):]
         if rest.strip(b"\x00"):
             s["after_kernel_sha256"] = sha(rest)
 
-    m = re.search(rb"Linux version [^\x00\n]+", kernel)
-    s["linux_banner"] = m.group(0).decode("utf-8", "replace").strip() if m else "not found"
+    s["linux_banner"] = linux_banner(kernel)
 
     cfg, span = ikconfig(kernel)
     if cfg is not None:
