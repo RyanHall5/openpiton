@@ -2,7 +2,7 @@
 
 Goal: boot the same Linux the Genesys2 board runs, inside the 2x1 VCS simulation, save the booted state to a checkpoint, then start benchmarks from that checkpoint as often as needed, with the NoC trace covering only the benchmark.
 
-Status (2026-12-01): run tooling, testbench fixes and **working checkpoints (VCS V-2023.12, EL9 build)** are in. **Image: we build our own** (Jonathan Balkind's ariane-sdk, the Princeton OpenPiton Linux; see [Building the Linux image](#building-the-linux-image)) and swap in the board team's if theirs turns out different. Next: the UART model and loading the image.
+Status (2026-12-01): run tooling, testbench fixes and **working checkpoints (VCS V-2023.12, EL9 build)** are in. **Image: we build our own** (Jonathan Balkind's ariane-sdk, the Princeton OpenPiton Linux; see [Building the Linux image](#building-the-linux-image)) and swap in the board team's if theirs turns out different. Next: loading the image into the simulation (the UART model is done).
 
 ## What the simulation already provides
 
@@ -23,12 +23,13 @@ OpenSBI and BBL both expect this. So a boot payload (OpenSBI `fw_payload` or BBL
 
 1. **Root file system inside the payload (initramfs).** There's no SD card in the simulation: the SD controller exists, but nothing models the card, and `ARIANE_SIM_LINUX_BOOT` would select a ROM that loads from it. The kernel has to carry its root file system (buildroot's `rootfs.cpio` built into the kernel). **The ariane-sdk image does** (`BR2_TARGET_ROOTFS_INITRAMFS=y`). Its kernel still has the OpenPiton SD driver (`root=/dev/piton_sd1` is on its command line but unused when an initramfs is present); watch whether probing the card-less SD controller stalls the boot.
 
-2. **A real UART model.** The simulation's UART (`piton/verif/env/manycore/fake_uart.v`) was made for bare-metal printing:
-   - it only handles writes (each byte goes to `fake_uart.log`)
-   - **every read returns `0xEF`**: the line status register then says "data received" forever
-   - **its interrupt line is tied to 0** (`chipset_impl.v.pyv`), while the device tree tells Linux the UART has an interrupt
+2. **A real UART model: done (2026-12-02), opt-in with `nocrun start ... --uart16550`.** The original model (`piton/verif/env/manycore/fake_uart.v`) was made for bare-metal printing: every read returned `0xEF` (so the status register said "input waiting" forever), every write to offset 0 printed (so setting the baud rate printed a junk byte), and there was no input. Its interrupt line is tied to 0 (`chipset_impl.v.pyv`).
 
-   With the ariane-sdk image this matters less than first thought: its kernel uses `console=hvc0`, so console input and output go through OpenSBI, which polls the UART (no interrupt). But OpenSBI reads the "data received" bit, so with today's model the shell would receive an endless stream of `0xEF`. Plan: a small 16550-compatible model with proper status registers (and the interrupt, in case the kernel's own 8250 driver uses it), still writing `fake_uart.log`, that also reads **input from a file `uart_in.txt` in the run folder**, appended to at any time. That's how commands get "typed" into a running or restored simulation.
+   With `+uart16550` the same module behaves like a 16550 as OpenSBI's and Linux's 8250 drivers use it: registers at byte offsets 0–7 with the divisor latch (DLAB), transmitter always ready, "data ready" only when input is waiting, register read-back, FIFOs reported. Input comes from `uart_in.txt` in the run folder (`nocrun send RUN TEXT` appends to it), read one byte at a time as software asks, and it can grow while the simulation runs. Output still goes to `fake_uart.log`. Without the option the model behaves exactly as before, so bare-metal runs are unchanged. Bus timing is identical in both modes.
+
+   The interrupt stays unconnected. The ariane-sdk kernel uses `console=hvc0`, so console input and output go through OpenSBI, which polls. The kernel's own 8250 driver will still find the UART in the device tree and register `ttyS0`, but nothing opens it.
+
+   Tested with Icarus (`rit/test/test_uart.sh`): real NoC packets through the same bridge, OpenSBI's exact init sequence (prints nothing), printing, register read-back, input appearing and growing during the run, and flit-for-flit identical reply timing in both modes. Still to check in VCS: a bare-metal run with `--uart16550` (should PASS, same cycles) and one without (should match earlier runs).
 
 3. **A checkpoint at the end of boot.** `rit_ckpt` (in now) saves at a fixed cycle, but nobody knows the boot length in advance. Plan: let the UART model save a checkpoint when Linux prints a chosen string, e.g. the init script prints `RIT_READY` once booted and waits for input. Restore, append a command to `uart_in.txt`, and the benchmark runs.
 
@@ -120,7 +121,7 @@ Since the bytes matter, the board can also simply boot our `fw_payload.bin`: the
 
 1. ~~Checkpoint test on a bare-metal program~~ (done 2026-11-18).
 2. Build the image (`rit/linux/linux_image.sh build`).
-3. UART model with status registers + input file; test with a bare-metal program that reads input.
+3. ~~UART model with status registers + input file~~ (done 2026-12-02; Icarus-tested, VCS check pending).
 4. Periodic checkpoints (see "Surviving reboots").
 5. Load the image, boot, watch `fake_uart.log`. Measure cycles to the shell.
 6. Checkpoint when the shell prompt appears.

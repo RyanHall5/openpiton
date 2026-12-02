@@ -158,4 +158,17 @@ check "reorganize: full run moved and renamed (conv2d -> convolution), rerun use
 check "reorganize: a test run goes to scratch/" "[ -d '$NOC_RUNS/scratch/baremetal/parsec/2026-11-17_bs16_2x1_r1' ]"
 check "reorganize: both indexes rebuilt" "grep -q '2026-11-17_convolution_2x1_r1' '$NOC_RUNS/runs.csv' && grep -q '2026-11-17_bs16_2x1_r1' '$NOC_RUNS/scratch/runs.csv' && ! grep -q 'conv2d_2x1' '$NOC_RUNS/runs.csv'"
 
+# UART input (Linux runs): --uart16550, send, and restore carrying uart_in.txt over
+$N start parsec_blackscholes.c --name lx --uart16550 --save-at 50000 --fg > /dev/null
+RL=$(ls -d "$P"/*_lx_2x1_r1)
+check "--uart16550: plusarg passed, empty uart_in.txt made, rerun keeps it" "grep -q -- '-sim_run_args=+uart16550' '$RL/job.sh' && [ -f '$RL/uart_in.txt' ] && [ ! -s '$RL/uart_in.txt' ] && grep -q 'uart16550' '$RL/run.json'"
+$N send lx_2x1_r1 ls -l /bin > /dev/null
+$N send -n lx_2x1_r1 echo hi > /dev/null
+check "send: appends the line (and -n leaves out the newline)" "[ \"\$(cat '$RL/uart_in.txt')\" = \"\$(printf 'ls -l /bin\\necho hi')\" ]"
+$N restore lx_2x1_r1 --fg > /dev/null
+RL2=$(ls -d "$P"/*_lx_2x1_r2)
+check "restore: copies uart_in.txt and keeps 16550 mode" "cmp -s '$RL/uart_in.txt' '$RL2/uart_in.txt' && grep -q '\"uart16550\": true' '$RL2/run.json'"
+o=$($N send ckpt_2x1_r1 hello 2>&1)
+check "send: warns for a run without --uart16550" "grep -q 'ignores input' <<<\"\$o\""
+
 [ $ok = 1 ] && echo "NOCRUN ALL PASS" || { echo "NOCRUN CHECKS FAILED"; exit 1; }

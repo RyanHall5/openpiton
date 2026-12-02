@@ -20,7 +20,7 @@ rit/
 ├── noctrace/                  Python package nocrun uses to analyze traces
 ├── benchmarks/                bare-metal benchmark ports for the 2x1 model: README, generator, QEMU check
 ├── linux/linux_image.sh       build/import/compare Linux boot images (fw_payload.bin)
-└── test/                      self-test (Icarus, no VCS) + docs coverage check
+└── test/                      self-tests (Icarus, no VCS): trace monitor, nocrun, UART, Linux image tool
 
 piton/verif/env/manycore/noc_trace_mon.v.pyv   per-flit trace monitor (+noc_trace)
   (hooked up in manycore_top.v.pyv and manycore.flist / manycore.flist.jtag)

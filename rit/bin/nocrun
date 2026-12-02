@@ -10,6 +10,7 @@
     nocrun finish  RUN                     tidy up a run (done automatically at the end of a run)
     nocrun reindex                         rebuild runs.csv from the run folders
     nocrun restore RUN [options]           continue a run from its checkpoint (start --save-at N)
+    nocrun send    RUN TEXT...             type a line into a running sim's UART (start --uart16550)
     nocrun batch   LIST [-j N]             start a queue of runs, N at a time (detached)
     nocrun reorganize [--yes]              move runs from the old flat layout into <env>/<suite>/
 
@@ -573,6 +574,8 @@ def cmd_start(a):
     if a.save_at is not None:
         sims += ["-sim_run_args=+rit_save_at=%d" % a.save_at,
                  "-sim_run_args=+rit_save_name=checkpoint.vcs"]
+    if a.uart16550:
+        sims.append("-sim_run_args=+uart16550")
     sims += ["-sim_run_args=%s" % s for s in a.sim_arg]
     sims += a.sims_arg
 
@@ -587,7 +590,7 @@ def cmd_start(a):
                       ("--window", a.window)):
         rerun += [flag, str(val)]
     for flag, on in (("--no-trace", a.no_trace), ("--full-trace", a.full_trace),
-                     ("--keep-logs", a.keep_logs)):
+                     ("--keep-logs", a.keep_logs), ("--uart16550", a.uart16550)):
         if on:
             rerun.append(flag)
     for flag, val in (("--trace-start", a.trace_start), ("--trace-stop", a.trace_stop),
@@ -614,8 +617,11 @@ def cmd_start(a):
         "sims_cmd": " ".join(shlex.quote(s) for s in sims),
         "rerun": " ".join(shlex.quote(s) for s in rerun),
         "batch": os.environ.get("NOCRUN_BATCH"),
+        "uart16550": a.uart16550,
     }
     save_run(d, info)
+    if a.uart16550:
+        open(os.path.join(d, UART_IN), "a").close()   # input file; `nocrun send` appends to it
 
     launch(d, info, a, ntiles,
            "# sims copies its output into sims.log itself; keep only the tail of the console copy\n"
@@ -703,17 +709,45 @@ def cmd_restore(a):
         "defines": si.get("defines", []), "window": a.window or si.get("window", 10000),
         "keep_logs": a.keep_logs, "git": git_info(), "host": socket.gethostname(),
         "started": now(), "note": a.note, "status": "running", "load_at_start": machine_load(),
-        "restored_from": si["run"], "checkpoint_used": ck,
+        "restored_from": si["run"], "checkpoint_used": ck, "uart16550": si.get("uart16550", False),
         "trace_desc": "as set in %s (window options are fixed when a run starts)" % si["run"],
         "sims_cmd": " ".join(shlex.quote(c) for c in cmd),
         "rerun": "nocrun restore %s%s" % (si["run"], "".join(" --sim-arg " + shlex.quote(x) for x in a.sim_arg)),
     }
     save_run(d, info)
+    # The UART model keeps its read position in the checkpoint and reads uart_in.txt in
+    # this folder, so start from the parent's copy (what was already typed) and append.
+    if os.path.exists(os.path.join(src, UART_IN)):
+        shutil.copy(os.path.join(src, UART_IN), os.path.join(d, UART_IN))
+    elif si.get("uart16550"):
+        open(os.path.join(d, UART_IN), "a").close()
     if os.path.isdir(os.path.join(src, "program")):
         shutil.copytree(os.path.join(src, "program"), os.path.join(d, "program"))
     launch(d, info, a, info["tiles"],
            "{timev}%s%s > sims.log 2>&1\necho $? > sims_exit_status"
            % ("" if a.aslr else NOASLR, info["sims_cmd"]))
+
+
+# ----------------------------------------------------------------------------- send
+
+UART_IN = "uart_in.txt"
+
+
+def cmd_send(a):
+    d = os.path.abspath(resolve_run(a.run, a))
+    i = load_run(d)
+    if not i.get("uart16550"):
+        print("warning: %s wasn't started with --uart16550; its UART ignores input" % i["run"])
+    if not a.text:
+        die("nothing to send: nocrun send RUN TEXT...")
+    text = " ".join(a.text)
+    if not a.no_newline:
+        text += "\n"
+    with open(os.path.join(d, UART_IN), "a") as f:
+        f.write(text)
+    print("appended %d byte(s) to %s" % (len(text.encode()), os.path.join(d, UART_IN)))
+    print("the program sees them when it next polls the UART; output appears in %s"
+          % os.path.join(d, "fake_uart.log"))
 
 
 # ----------------------------------------------------------------------------- finish
@@ -1331,6 +1365,8 @@ def main(argv=None):
                         "the run continues. Continue from it later with: nocrun restore RUN")
     s.add_argument("--aslr", action="store_true",
                    help="with --save-at: leave address randomization on (checkpoints then can't be restored)")
+    s.add_argument("--uart16550", action="store_true",
+                   help="UART behaves like a 16550 with input from uart_in.txt (for Linux; see nocrun send)")
     s.add_argument("--fg", action="store_true", help="run in this terminal and wait")
 
     s = sub.add_parser("restore", help="continue a run from its checkpoint, in a new run folder")
@@ -1345,6 +1381,13 @@ def main(argv=None):
     s.add_argument("--keep-logs", action="store_true")
     s.add_argument("--aslr", action="store_true", help="leave address randomization on")
     s.add_argument("--fg", action="store_true")
+
+    s = sub.add_parser("send", parents=[scr], help="type a line into a running sim's UART (needs start --uart16550)")
+    s.add_argument("run", help="run folder or a unique part of its name")
+    s.add_argument("-n", "--no-newline", action="store_true",
+                   help="don't add a newline (goes before RUN)")
+    s.add_argument("text", nargs=argparse.REMAINDER,
+                   help="what to type, taken literally (options like -l included); a newline is added")
 
     s = sub.add_parser("finish", help="tidy up a run folder (automatic at the end of a run)")
     s.add_argument("runs", nargs="+")
@@ -1417,7 +1460,7 @@ def main(argv=None):
     {"start": cmd_start, "finish": cmd_finish, "analyze": cmd_analyze, "compare": cmd_compare,
      "import": cmd_import, "status": cmd_status, "list": cmd_list, "restore": cmd_restore,
      "reindex": cmd_reindex, "batch": cmd_batch, "_batch-worker": cmd_batch_worker,
-     "reorganize": cmd_reorganize}[a.cmd](a)
+     "reorganize": cmd_reorganize, "send": cmd_send}[a.cmd](a)
 
 
 if __name__ == "__main__":

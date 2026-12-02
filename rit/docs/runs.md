@@ -147,6 +147,21 @@ diff <(grep -E "hart|Errors|Sum" *_cktest_2x1_r1/uart.log) <(grep -E "hart|Error
 
 `fake_uart.log` is opened by the testbench at time 0, before the save. Whether the restored run can still write to it is one of the things this test shows.
 
+## Typing into a run: the UART (for Linux)
+
+By default the simulated UART only prints: everything a program writes to it goes to `fake_uart.log`, and every read returns `0xEF` (the original Princeton model, kept so bare-metal runs stay bit-for-bit reproducible). Linux needs more: correct status bits, a working baud-rate setup, and a way to type commands. `--uart16550` switches the model to that (details in `piton/verif/env/manycore/fake_uart.v` and [linux_sim.md](linux_sim.md)):
+
+```bash
+nocrun start PROGRAM --uart16550 [...]   # run folder gets an empty uart_in.txt
+nocrun send RUN ls -l /bin               # "types" a line: appends it (plus a newline) to RUN/uart_in.txt
+nocrun send -n RUN y                     # without the newline (-n goes before RUN)
+tail -f RUN/fake_uart.log                # what came back
+```
+- Everything after RUN is typed literally, options included (`-l` above goes to the shell, not to nocrun). Quote it if it has shell characters: `nocrun send RUN "cat /proc/cpuinfo | head"`.
+- The model reads the file one byte at a time, when the program polls the UART for input, so lines can be sent at any time, before or while the program waits.
+- Bus timing is the same with and without `--uart16550`: the same reply flits at the same cycles. Only the bytes returned by UART reads differ.
+- **With checkpoints:** the 16550 mode and the read position are part of the checkpoint. `nocrun restore` copies the parent's `uart_in.txt` into the new folder (what was already typed), so send new lines to the *restored* run.
+
 ## Running several at once
 
 Each run has its own folder, so runs can go in parallel, all using the same model. Limits:
