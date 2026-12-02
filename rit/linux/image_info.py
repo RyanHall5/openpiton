@@ -50,14 +50,12 @@ def find_kernel(data):
 
 
 def opensbi_version(sbi):
-    """OpenSBI prints "OpenSBI v%d.%d" from numbers, or "OpenSBI %s" with a git version
-    string ("v1.2", "v1.2-5-gabc1234-dirty") when built from a git checkout."""
+    """OpenSBI prints its version either from a git string ("OpenSBI %s", only when built in
+    its own git checkout) or from numbers ("OpenSBI v%d.%d", e.g. when built as a submodule,
+    as ariane-sdk does). Only a literal "OpenSBI v1.2" can be read back reliably; other
+    "v1.10"-style strings in the binary are things like privileged-spec versions."""
     m = re.search(rb"OpenSBI v[0-9][0-9A-Za-z.\-]*", sbi)
-    if m:
-        return m.group(0).decode()
-    for m in re.finditer(rb"\x00(v[0-9]+\.[0-9]+(?:-[0-9]+-g[0-9a-f]{7,})?(?:-dirty)?)\x00", sbi):
-        return "OpenSBI " + m.group(1).decode()
-    return "unknown"
+    return m.group(0).decode() if m else "not stored as text (see build_info.txt)"
 
 
 def linux_banner(kernel):

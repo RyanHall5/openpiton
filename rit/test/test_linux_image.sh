@@ -32,7 +32,7 @@ def newc(files, mtime):
         ino += 1
     return b
 
-def image(path, banner, config, files, mtime, sbi=b"OpenSBI %s\n\0v1.2"):
+def image(path, banner, config, files, mtime, sbi=b"OpenSBI v%d.%d\n\0priv v1.10\0v1.10\0"):
     fw = (b"\x13\x00\x00\x00" * 16 + b"\0" + sbi + b"\0").ljust(0x1000, b"\0")
     placeholder = banner[:banner.index(b") #") + 2] + b"# SMP\n\0"
     body = placeholder + b"\x00" * 40 + banner + b"\n\0" + b"\x00" * 100
@@ -58,7 +58,7 @@ image(out + "/d.bin", b1.replace(b"13.3.0", b"12.4.0"), cfg, files, 1764600000, 
 EOF
 
 o=$("$TOOL" import "$T/a.bin" ours 2>&1);    check "import stores the image" '[ -f "$LINUX_IMAGES/ours/fw_payload.bin" ]'
-check "summary finds the OpenSBI version"    'grep -q "^opensbi_version: OpenSBI v1.2$" "$LINUX_IMAGES/ours/info/summary.txt"'
+check "numeric OpenSBI version not guessed"  'grep -q "^opensbi_version: not stored as text" "$LINUX_IMAGES/ours/info/summary.txt"'
 check "summary finds the kernel at 0x1000"   'grep -q "^kernel_offset: 0x1000$" "$LINUX_IMAGES/ours/info/summary.txt"'
 check "summary has the version line"         'grep -q "^linux_banner: Linux version 6.2.0 (ryan@lab1)" "$LINUX_IMAGES/ours/info/summary.txt"'
 check "complete version line, not placeholder" 'grep -q "^linux_banner: .*#1 SMP Tue Dec  1" "$LINUX_IMAGES/ours/info/summary.txt"'
@@ -72,6 +72,7 @@ check "build_info says imported"             'grep -q "^how: imported from" "$LI
 "$TOOL" import "$T/b.bin" rebuilt >/dev/null 2>&1
 "$TOOL" import "$T/c.bin" changed >/dev/null 2>&1
 "$TOOL" import "$T/d.bin" toolchain >/dev/null 2>&1
+check "literal OpenSBI version found"        'grep -q "^opensbi_version: OpenSBI v1.3$" "$LINUX_IMAGES/toolchain/info/summary.txt"'
 cp "$T/a.bin" "$T/a_copy.bin"; "$TOOL" import "$T/a_copy.bin" copy >/dev/null 2>&1
 
 o=$("$TOOL" import "$T/a.bin" ours 2>&1); rc=$?
