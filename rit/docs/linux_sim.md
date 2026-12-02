@@ -79,6 +79,8 @@ rit/linux/linux_image.sh list         # once done
 | `info/` | `summary.txt` (sizes, SHA-256 of each part, versions), `kernel.config`, `initramfs.txt` (every file with its checksum), read back out of `fw_payload.bin` itself |
 | `sha256sums.txt`, `build.log.gz` | checksums, full build log |
 
+**What OpenPiton's kernel adds (checked 2026-12-02).** `openpiton/linux` branch `cva6platform-6.2` is mainline Linux 6.2-rc8 plus one commit (`8b59027`, "functioning 6.2 driver"): `drivers/block/piton_sd.c` (178 lines, the SD-card block driver, `CONFIG_PITON_SD`), its Kconfig/Makefile lines, a `dtc` build fix for newer GCC, and `EXTRAVERSION` cleared (so it reports itself as 6.2.0). Everything else Ariane and OpenPiton need (CPU, ns16550 UART, CLINT, PLIC) is mainline. With the root file system built into the kernel, Linux doesn't use the SD driver at all, so a newer mainline kernel, e.g. 6.12+ with `PREEMPT_RT` (mainline for RISC-V since 6.12), should run on OpenPiton with the same OpenSBI and device tree; `piton_sd.c` can be carried along if SD access is wanted. Not yet tried.
+
 **Swapping in another image.** When the board team sends theirs:
 ```bash
 rit/linux/linux_image.sh import ~/Downloads/fw_payload.bin board_<date>
